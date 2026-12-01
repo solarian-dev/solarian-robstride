@@ -163,6 +163,7 @@ CONFIG_PARAM_MAP: dict[str, tuple[int, bool]] = {
     "kd": (ParamIndex.SPD_KP, False),
     "loc_kp": (ParamIndex.LOC_KP, False),
     "spd_kp": (ParamIndex.SPD_KP, False),
+    "spd_ki": (ParamIndex.SPD_KI, False),
     "limit_cur": (ParamIndex.LIMIT_CUR, False),
     "limit_torque": (ParamIndex.LIMIT_TORQUE, False),
     "vel_max": (ParamIndex.VEL_MAX, False),

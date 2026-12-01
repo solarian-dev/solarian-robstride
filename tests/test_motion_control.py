@@ -278,6 +278,15 @@ def test_csp_motors_keep_loc_ref_and_limit_spd(clock):
     assert len(motors.mit(1)) == 2
 
 
+def test_configure_writes_the_csp_loop_gains(clock):
+    bus, motors = make_bus({1: 0.0})
+    bus.configure({"loc_kp": 30.0, "spd_kp": 4.0, "spd_ki": 0.01, "limit_cur": 6.5}, ["j1"])
+    assert motors.param_writes(1, ParamIndex.LOC_KP) == [pytest.approx(30.0)]
+    assert motors.param_writes(1, ParamIndex.SPD_KP) == [pytest.approx(4.0)]
+    assert motors.param_writes(1, ParamIndex.SPD_KI) == [pytest.approx(0.01)]
+    assert motors.param_writes(1, ParamIndex.LIMIT_CUR) == [pytest.approx(6.5)]
+
+
 def test_a_motor_that_drops_out_is_re_enabled_holding_where_it_is(clock, caplog):
     bus, motors = make_bus({1: 0.0})
     bus.use_motion_control({"j1": (80.0, 4.0)})
