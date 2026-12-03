@@ -13,6 +13,7 @@ limp or idle motor's position is read on demand with a type 17 read of
 from __future__ import annotations
 
 import logging
+import statistics
 import struct
 import threading
 import time
@@ -72,6 +73,11 @@ Feedforward = Callable[[Dict[str, float]], Dict[str, float]]
 
 class RobstrideBus(ActuatorBus):
     """Actuator bus for Robstride motors on one USB-CAN serial port."""
+
+    # CSP gains. The vendor's loc_kp 40 rings a gravity-loaded EduLite joint
+    # at about 4 Hz on every chunk splice; 20 follows cleanly. spd_kp below 6
+    # trades that for lag.
+    tuning_grid = (("loc_kp", (40.0, 30.0, 20.0, 15.0)), ("spd_kp", (6.0, 4.0)))
 
     def __init__(
         self,
@@ -242,14 +248,28 @@ class RobstrideBus(ActuatorBus):
         """Raw positions no older than :data:`MAX_POSITION_AGE_S`, polling the stale ones."""
         return {n: raw for n, (raw, _) in self._read_samples(component_names).items()}
 
-    def read_position_times(self, component_names: list[str]) -> Dict[str, float]:
-        """Read positions as :meth:`read` does, and return when each one arrived.
+    def reply_round_trip(self, component_names: list[str], rounds: int = 20) -> float:
+        """Median seconds from asking a motor for its position to the reply arriving.
 
-        Times are ``time.monotonic()``. A read returns a cached reply up to
-        :data:`MAX_POSITION_AGE_S` old rather than asking the motor, so how long
-        the read takes says nothing about how old its value is; this does.
+        One motor at a time, so no reply waits behind another frame. A read
+        stamps each value with when it arrived; half of this is the estimate
+        of how long before that the motor sampled it.
         """
-        return {n: at for n, (_, at) in self._read_samples(component_names).items()}
+        trips = []
+        for _ in range(rounds):
+            for name in component_names:
+                asked = time.monotonic()
+                self._send(
+                    *encode_read_param(self.host_can_id, self._motor_id(name), ParamIndex.MECH_POS)
+                )
+                while self._position_time(name) < asked and time.monotonic() < asked + READ_REPLY_TIMEOUT_S:
+                    time.sleep(0.0002)
+                arrived = self._position_time(name)
+                if arrived >= asked:
+                    trips.append(arrived - asked)
+        if not trips:
+            raise ConnectionError(f"No position replies from Robstride motors on {self.port}")
+        return float(statistics.median(trips))
 
     def _read_samples(self, component_names: list[str]) -> Dict[str, tuple[int, float]]:
         stale = list(component_names)
@@ -438,10 +458,11 @@ class RobstrideBus(ActuatorBus):
         normalize: bool = True,
     ) -> Dict[str, Any]:
         if data_type is PosData:
-            values: Dict[str, Any] = {
-                n: float(raw) for n, raw in self._read_positions(component_names).items()
-            }
+            samples = self._read_samples(component_names)
+            self.sample_times = {n: at for n, (_, at) in samples.items()}
+            values: Dict[str, Any] = {n: float(raw) for n, (raw, _) in samples.items()}
             return self._normalize(values) if normalize else values
+        self.sample_times = {}
         values = {}
         for name in component_names:
             fb = self._get_feedback(name)

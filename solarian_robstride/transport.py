@@ -99,12 +99,14 @@ class Ch340Transport:
         if self._serial is None or not self._serial.is_open:
             raise ConnectionError(f"Robstride adapter {self.port} is not open")
         frame = encode_at_frame(can_id, data)
+        # No flush: draining the adapter costs about half a millisecond a
+        # frame, which a six-motor write spends inside the arm's tick, and a
+        # 17-byte frame is on the wire for 0.18 ms, well inside the gap.
         with self._serial_lock:
             wait = self._last_send + MIN_FRAME_GAP_S - time.perf_counter()
             if wait > 0:
                 time.sleep(wait)
             self._serial.write(frame)
-            self._serial.flush()
             self._last_send = time.perf_counter()
 
     def start_receive_thread(self, on_frame: FrameCallback) -> None:

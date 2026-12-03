@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from solarian.core.calibration import MotorCalibration
-from solarian.core.data import PosData
+from solarian.core.data import PosData, TemperatureData
 from solarian_robstride import bus as bus_module
 from solarian_robstride.bus import MAX_POSITION_AGE_S, RobstrideBus
 from solarian_robstride.can_codec import (
@@ -317,16 +317,32 @@ def test_disabling_is_not_read_as_dropping_out(clock, caplog):
     assert motors.modes[1] == 0
 
 
-def test_position_times_are_when_the_cached_reply_arrived(clock):
+def test_a_position_read_reports_when_its_cached_reply_arrived(clock):
     bus, motors = make_bus({1: 0.0})
     bus.use_motion_control({"j1": (80.0, 4.0)})
     bus.enable_torque(["j1"])
     arrived = clock.now
     clock.now += MAX_POSITION_AGE_S / 2
-    assert bus.read_position_times(["j1"]) == {"j1": arrived}
+    bus.read(PosData, ["j1"])
+    assert bus.sample_times == {"j1": arrived}
     clock.now += MAX_POSITION_AGE_S
     asked = clock.now
-    assert bus.read_position_times(["j1"]) == {"j1": asked}
+    bus.read(PosData, ["j1"])
+    assert bus.sample_times == {"j1": asked}
+    bus.read(TemperatureData, ["j1"])
+    assert bus.sample_times == {}
+
+
+def test_the_reply_round_trip_is_from_asking_to_the_reply(clock):
+    bus, motors = make_bus({1: 0.0, 2: 0.0})
+    send = motors.send
+
+    def answer_late(can_id, data):
+        clock.now += 0.002
+        send(can_id, data)
+
+    motors.send = answer_late
+    assert bus.reply_round_trip(["j1", "j2"], rounds=3) == pytest.approx(0.002)
 
 
 def test_disable_forgets_the_last_target(clock):
