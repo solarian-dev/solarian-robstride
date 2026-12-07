@@ -63,6 +63,10 @@ MAX_POSITION_AGE_S = 0.05
 #: How long (s) one round of position reads waits for its replies.
 READ_REPLY_TIMEOUT_S = 0.05
 READ_ATTEMPTS = 3
+#: How long (s) an enable, disable or run-mode write is re-sent before the
+#: motor is given up on. Right after a burst of parameter writes a motor has
+#: gone unanswered for longer than three reads' worth.
+CONFIRM_TIMEOUT_S = 0.5
 #: How long (s) ``connect`` waits for every motor to answer each disable.
 CONNECT_REPLY_TIMEOUT_S = 0.5
 
@@ -75,9 +79,11 @@ class RobstrideBus(ActuatorBus):
     """Actuator bus for Robstride motors on one USB-CAN serial port."""
 
     # CSP gains. The vendor's loc_kp 40 rings a gravity-loaded EduLite joint
-    # at about 4 Hz on every chunk splice; 20 follows cleanly. spd_kp below 6
-    # trades that for lag.
-    tuning_grid = (("loc_kp", (40.0, 30.0, 20.0, 15.0)), ("spd_kp", (6.0, 4.0)))
+    # at about 4 Hz on every chunk splice, and moves its tip 1.7 times as fast
+    # as commanded; spd_kp 4 does too. From spd_kp 10 the motors grind
+    # audibly while moving, which a position trace does not show, and 10 and
+    # 12 rang no less than 6.
+    tuning_grid = (("spd_kp", (8.0,)), ("loc_kp", (30.0, 20.0, 15.0)))
 
     def __init__(
         self,
@@ -875,12 +881,20 @@ class RobstrideBus(ActuatorBus):
         a hand that was told it is free. On a bus that drops the odd frame these
         are checked rather than assumed.
         """
-        for _ in range(READ_ATTEMPTS):
+        first = time.monotonic()
+        tries = 0
+        while time.monotonic() < first + CONFIRM_TIMEOUT_S:
             asked = time.monotonic()
             send()
+            tries += 1
             deadline = asked + READ_REPLY_TIMEOUT_S
             while time.monotonic() < deadline:
                 if confirmed(asked):
+                    if tries > 1:
+                        logger.warning(
+                            "Robstride motor %d (%s) confirmed %s after %d tries, %.0f ms",
+                            self._motor_id(name), name, what, tries, (time.monotonic() - first) * 1000,
+                        )
                     return
                 time.sleep(0.001)
         motor_id = self._motor_id(name)
@@ -897,6 +911,6 @@ class RobstrideBus(ActuatorBus):
                 faults += f" (it measures {volts:.1f} V at its supply)"
         raise ConnectionError(
             f"Robstride motor {motor_id} ({name}) on {self.port} did not confirm {what} "
-            f"after {READ_ATTEMPTS} tries"
+            f"after {tries} tries over {CONFIRM_TIMEOUT_S * 1000:.0f} ms"
             + (f"; it reports: {faults}." if faults else ". Check the CAN wiring and terminator.")
         )
