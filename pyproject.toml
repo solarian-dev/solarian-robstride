@@ -1,6 +1,6 @@
 [project]
 name = "solarian-robstride"
-version = "0.2.0"
+version = "0.2.1"
 description = "Robstride servo actuator and CAN bus plugin for the Solarian robotics framework"
 authors = [
     {name = "Raul Garreta", email = "raul@solarian.dev"}
